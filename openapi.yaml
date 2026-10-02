@@ -1,0 +1,248 @@
+openapi: 3.1.0
+info:
+  title: Dispatch API
+  version: 0.8.1
+  description: |
+    Create shipments, record tracking events as parcels move, and look up
+    their current status.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://localhost:5000
+    description: Local development
+security:
+  - apiKey: []
+tags:
+  - name: Health
+  - name: Shipments
+  - name: Tracking
+paths:
+  /health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Liveness check
+      security: []
+      responses:
+        "200":
+          description: The service is running.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+  /shipments:
+    get:
+      tags: [Shipments]
+      operationId: listShipments
+      summary: List shipments
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Only return shipments with this status.
+          schema:
+            $ref: "#/components/schemas/ShipmentStatus"
+      responses:
+        "200":
+          description: Shipments, newest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Shipment"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [Shipments]
+      operationId: createShipment
+      summary: Create a shipment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewShipment"
+      responses:
+        "201":
+          description: The shipment was created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Shipment"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /shipments/{shipmentId}:
+    parameters:
+      - $ref: "#/components/parameters/ShipmentId"
+    get:
+      tags: [Shipments]
+      operationId: getShipment
+      summary: Get a shipment
+      responses:
+        "200":
+          description: The shipment, including its tracking history.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Shipment"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /shipments/{shipmentId}/events:
+    parameters:
+      - $ref: "#/components/parameters/ShipmentId"
+    post:
+      tags: [Tracking]
+      operationId: addTrackingEvent
+      summary: Record a tracking event
+      description: Appends an event to the shipment's history and updates its status.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewTrackingEvent"
+      responses:
+        "201":
+          description: The updated shipment.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Shipment"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The shipment is already delivered or cancelled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: x-api-key
+  parameters:
+    ShipmentId:
+      name: shipmentId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  responses:
+    BadRequest:
+      description: The request body is invalid.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: Missing or invalid API key.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: No shipment with that id.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    ShipmentStatus:
+      type: string
+      enum: [created, in_transit, out_for_delivery, delivered, cancelled]
+    Address:
+      type: object
+      required: [line1, city, postalCode, country]
+      properties:
+        line1:
+          type: string
+        line2:
+          type: string
+        city:
+          type: string
+        postalCode:
+          type: string
+        country:
+          type: string
+          description: ISO 3166-1 alpha-2 country code.
+          pattern: "^[A-Z]{2}$"
+    NewShipment:
+      type: object
+      required: [reference, origin, destination]
+      properties:
+        reference:
+          type: string
+          description: Your own order or reference number.
+          maxLength: 64
+        origin:
+          $ref: "#/components/schemas/Address"
+        destination:
+          $ref: "#/components/schemas/Address"
+        weightGrams:
+          type: integer
+          minimum: 1
+    TrackingEvent:
+      type: object
+      required: [status, occurredAt]
+      properties:
+        status:
+          $ref: "#/components/schemas/ShipmentStatus"
+        location:
+          type: string
+        note:
+          type: string
+        occurredAt:
+          type: string
+          format: date-time
+    NewTrackingEvent:
+      type: object
+      required: [status]
+      properties:
+        status:
+          $ref: "#/components/schemas/ShipmentStatus"
+        location:
+          type: string
+        note:
+          type: string
+    Shipment:
+      allOf:
+        - $ref: "#/components/schemas/NewShipment"
+        - type: object
+          required: [id, status, createdAt, events]
+          properties:
+            id:
+              type: string
+              format: uuid
+            status:
+              $ref: "#/components/schemas/ShipmentStatus"
+            createdAt:
+              type: string
+              format: date-time
+            events:
+              type: array
+              items:
+                $ref: "#/components/schemas/TrackingEvent"
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
